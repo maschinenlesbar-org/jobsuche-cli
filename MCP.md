@@ -180,7 +180,7 @@ names what each tool can ask for less of.
 
 ## Licence
 
-Code: AGPL-3.0-or-later or commercial
+Code: AGPL-3.0-or-later
 ([LICENSING.md](https://github.com/maschinenlesbar-org/jobsuche-cli/blob/main/LICENSING.md)).
 Data: the listings are the Bundesagentur für Arbeit's, served live; this is **not open data**.
 The BA asserts copyright and restricts use to job placement, its terms forbid robots and similar
