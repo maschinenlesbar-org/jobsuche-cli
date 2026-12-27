@@ -359,7 +359,7 @@ test("parity: an API key with an inner newline is rejected from flag, env and li
   const viaEnv = await parity(["search", "--was", "Dev"], libCall, { env: { JOBSUCHE_API_KEY: "a\nb" } });
   for (const r of [viaFlag, viaEnv]) assertBothReject(r, "Invalid apiKey: Value contains control characters.");
   // The CLI names the variable the key came from; the library its option.
-  assert.equal(viaEnv.cli.err, "ERROR [jobsuche.cli] Invalid JOBSUCHE_API_KEY: Value contains control characters.");
+  assert.equal(viaEnv.cli.err, "ERROR [jobsuche.cli] The api-key in the environment variable JOBSUCHE_API_KEY cannot be used: The value holds whitespace or control characters; a key is one token.");
 });
 
 test("a blank API key is no key on every path", async () => {

@@ -28,10 +28,14 @@ eval "$(jobsuche obtain-key --export)"    # sets JOBSUCHE_API_KEY
 
 # Or stored once in a credentials file (typed without echo, or piped in)
 jobsuche config set api-key
-jobsuche obtain-key | jobsuche config set api-key
+jobsuche obtain-key --save     # the published key
 ```
 
-Precedence is `--api-key` > `JOBSUCHE_API_KEY` > the credentials file > none.
+Precedence is *command line > environment variable or its `_FILE` > `$CREDENTIALS_DIRECTORY` > credentials file > none*:
+`JOBSUCHE_API_KEY_FILE` names a file that holds the key (Docker's and Kubernetes' secrets), and a
+systemd service gets it with `LoadCredential=api-key:<path>`. Setting a variable and its `_FILE` is a
+usage error. `jobsuche config set api-key --helper '<command>'` stores a command that prints the key
+instead of the key itself (a password manager's).
 `jobsuche config` keeps the key in `$XDG_CONFIG_HOME/jobsuche/credentials` (else
 `~/.config/jobsuche/credentials`), mode 0600, written atomically; `config set` reads
 the value from a prompt without echo or from stdin (at most 64 KiB), never from the command line (an
@@ -219,7 +223,7 @@ These apply to every command and may be given before or after the command name
 | Option | Description |
 | --- | --- |
 | `--base-url <url>` | API base URL (default `https://rest.arbeitsagentur.de`; http(s), a path prefix is fine, no `?query` or `#fragment`, no backslash, no surrounding or inner whitespace, the scheme followed by exactly `//` and the host (`http:host` and `http:///host` are usage errors); requests go to the URL as a URL parser reads it (host lower-cased, a default port dropped); a `%` in a `user:password@` part must be an escape, `%25` for a literal one). A `user:password@` part is sent but shown as `***@` in everything the CLI prints, usage errors included. Plain `http:` to a host other than loopback (`localhost`, `127.0.0.0/8`, `::1`) logs one `WARN` record of `jobsuche.http` (`… sent unencrypted to <host> (http:, not https:)`) on stderr per run, naming the API key and the base URL's credentials when they travel (never their value); stdout and the exit code are unchanged |
-| `--api-key <key>` | the `X-API-Key` to send (env `JOBSUCHE_API_KEY`, else the key stored with `jobsuche config set api-key`; no key is bundled, see `obtain-key`); blank/whitespace is ignored and the env var or the stored key is used, else no key is sent; a key that can't be sent as a header is a usage error (exit `2`) that never repeats the key |
+| `--api-key <key>` | the `X-API-Key` to send (else `JOBSUCHE_API_KEY` or the file `JOBSUCHE_API_KEY_FILE` names, else the key stored with `jobsuche config set api-key`; no key is bundled, see `obtain-key`); blank/whitespace is ignored and the env var or the stored key is used, else no key is sent; a key that can't be sent as a header is a usage error (exit `2`) that never repeats the key |
 | `--timeout <ms>` | time limit per request in milliseconds, reading the whole response included (at most `2147483647`) |
 | `--user-agent <ua>` | `User-Agent` header value (not blank; no control characters or characters above U+00FF, which a header cannot carry) |
 | `--max-retries <n>` | retries for transient `429`/`503` responses (`0`–`10`, default `2`); each waits the server's `Retry-After` (up to 30 s; a longer one is not retried, and the error names it) or else backs off linearly. Each retry logs one WARN record of `jobsuche.http` before it waits (`HTTP 503 from host: retry 1 of 3 in 2 s`) |

@@ -32,11 +32,13 @@ gaining privileges; the server needs none of them, and every release is smoke-te
 The API wants an `X-API-Key`: one public value, the same for everyone, published with the API's
 community documentation. **No key is bundled.** The server takes it, at the first tool call, from:
 
-1. `JOBSUCHE_API_KEY` in its environment (what an MCP client's config sets);
-2. else the key stored with `jobsuche config set api-key` (the CLI's credentials file,
+1. `JOBSUCHE_API_KEY` in its environment (what an MCP client's config sets), or
+   `JOBSUCHE_API_KEY_FILE` naming a file that holds it (setting both is an error);
+2. else a file named `api-key` in `$CREDENTIALS_DIRECTORY` (systemd's `LoadCredential=`);
+3. else the key stored with `jobsuche config set api-key` (the CLI's credentials file,
    `$XDG_CONFIG_HOME/jobsuche/credentials`, else `~/.config/jobsuche/credentials`; a file others
-   can read is refused, naming the fix);
-3. else it obtains the published key from the
+   can read is refused, naming the fix; a helper command stored there is run);
+4. else it obtains the published key from the
    [bundesAPI/jobsuche-api README](https://github.com/bundesAPI/jobsuche-api), as
    `jobsuche obtain-key` does, so a rotated key needs no new release.
 
@@ -46,6 +48,24 @@ longer word of the data). The server takes no key on its command line. A lookup 
 README unreachable, or no single key in it) is that call's error, saying how to give the server a
 key (the environment variable or the credentials file), and the next call tries again. In a container without
 network access to GitHub, pass the key: `docker run -i --rm --read-only --cap-drop ALL --security-opt no-new-privileges -e JOBSUCHE_API_KEY ghcr.io/…`.
+
+`JOBSUCHE_API_KEY_FILE` keeps a key of your own out of the client's config and of `docker inspect`. With
+Docker Compose:
+
+```yaml
+services:
+  jobsuche-mcp:
+    image: ghcr.io/maschinenlesbar-org/jobsuche-mcp:latest
+    command: ["--transport", "http", "--host", "0.0.0.0", "--allowed-hosts", "localhost,127.0.0.1"]
+    ports: ["127.0.0.1:3000:3000"]
+    read_only: true
+    environment:
+      JOBSUCHE_API_KEY_FILE: /run/secrets/api-key
+    secrets: [api-key]
+secrets:
+  api-key:
+    file: ./api-key.txt   # readable by the user the container runs as
+```
 
 ## Connect a client
 

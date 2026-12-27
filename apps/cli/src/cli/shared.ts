@@ -6,15 +6,11 @@ import type { Command } from "commander";
 import { InvalidArgumentError } from "commander";
 import { logOf, type CliDeps } from "./io.js";
 import { pidsProblem, responseCapFor } from "./limits.js";
-import { API_KEY_CREDENTIAL } from "@maschinenlesbar.org/jobsuche-client/internal/credentials";
+import { resolveCredentials } from "./credentials.js";
 import type { JobsucheClientOptions } from "@maschinenlesbar.org/jobsuche-client/internal/client";
-import { JobsucheError, JobsucheValidationError, quoteValue } from "@maschinenlesbar.org/jobsuche-client/internal/errors";
-import { API_KEY_ENV_VAR } from "@maschinenlesbar.org/jobsuche-client/internal/obtain-key";
+import { JobsucheError, quoteValue } from "@maschinenlesbar.org/jobsuche-client/internal/errors";
 import { API_KEY_PHRASE, DEFAULT_BASE_URL, cleartextProblem, isBidiControl, type RetryEvent } from "@maschinenlesbar.org/jobsuche-client/internal/engine";
 import { baseUrlProblem, headerValueProblem, intRangeProblem, normalizeText, refnrProblem, textProblem } from "@maschinenlesbar.org/jobsuche-client/internal/validate";
-
-/** The name the API key is stored under in the credentials file (`jobsuche config set api-key`). */
-export { API_KEY_CREDENTIAL };
 
 /**
  * commander value-parser: a non-negative decimal integer.
@@ -160,19 +156,9 @@ export interface GlobalOptions {
  *
  * `env` (defaulting to `process.env`) supplies the `JOBSUCHE_API_KEY` fallback; a
  * value there that cannot be sent is a JobsucheValidationError naming the variable.
- * Precedence: a non-blank `--api-key` (in `global.apiKey`) wins; otherwise a
- * non-blank `JOBSUCHE_API_KEY` seeds the key; otherwise no key is set here — `action()`
- * then reads the credentials file (`jobsuche config set api-key`) — and without one
- * there either the `X-API-Key` header is omitted (the API then answers 401/403). No key is
- * bundled — obtain the public one via the `obtain-key` command. A blank/whitespace
- * `--api-key` is ignored (mirrors the env path) rather than forwarded. Only the
- * precedence is resolved here: the key is passed as given, and the client trims
- * and checks it.
+ * The API key is not among them: `action()` finds it (`resolveCredentials`).
  */
-export function toEngineOptions(
-  global: GlobalOptions,
-  env: Record<string, string | undefined> = process.env,
-): JobsucheClientOptions {
+export function toEngineOptions(global: GlobalOptions): JobsucheClientOptions {
   const options: JobsucheClientOptions = {};
   if (global.baseUrl !== undefined) options.baseUrl = global.baseUrl;
   if (global.timeout !== undefined) options.timeoutMs = global.timeout;
@@ -180,17 +166,6 @@ export function toEngineOptions(
   if (global.maxRetries !== undefined) options.maxRetries = global.maxRetries;
   if (global.maxResponseBytes !== undefined) options.maxResponseBytes = global.maxResponseBytes;
 
-  const flagKey = global.apiKey;
-  const envKey = env["JOBSUCHE_API_KEY"];
-  if (flagKey?.trim()) {
-    options.apiKey = flagKey;
-  } else if (envKey?.trim()) {
-    // The client would reject it as "Invalid apiKey"; name the variable the user set,
-    // perhaps long ago in a profile. The reason never repeats the value.
-    const problem = headerValueProblem(envKey.trim());
-    if (problem !== undefined) throw new JobsucheValidationError(`Invalid ${API_KEY_ENV_VAR}: ${problem}`);
-    options.apiKey = envKey;
-  }
   return options;
 }
 
@@ -379,26 +354,24 @@ export function action(
     const limits = deps.limits?.() ?? {};
     const problem = pidsProblem(limits);
     if (problem !== undefined) throw new EnvironmentError(problem);
-    const options = toEngineOptions(global, deps.env ?? process.env);
+    const options = toEngineOptions(global);
     const given = command.getOptionValueSourceWithGlobals("maxResponseBytes");
     const memory = given === undefined || given === "default" ? limits.memoryBytes : undefined;
     if (memory !== undefined) options.maxResponseBytes = responseCapFor(memory);
-    // flag > JOBSUCHE_API_KEY > the credentials file (`jobsuche config set api-key`) >
-    // none. The file is read only here, when no key came from the first two, so a
-    // problem with it never stands in the way of a key given another way. A stored value
-    // `config set` would refuse (the file edited by hand) is a JobsucheError naming the
-    // file, never repeating the value (`CredentialStore.usable`).
-    if (options.apiKey === undefined && deps.credentials !== undefined) {
-      const store = deps.credentials();
-      // A secret of the run the moment it is read, whatever happens to it next.
-      const raw = store.get(API_KEY_CREDENTIAL);
-      if (raw !== undefined) deps.addSecret?.(raw);
-      const stored = store.usable(API_KEY_CREDENTIAL);
-      if (stored !== undefined) {
-        options.apiKey = stored;
-        // The 401/403 hint in run.ts names the file the rejected key came from.
-        deps.storedKeyPath = store.path;
-      }
+    // --api-key > JOBSUCHE_API_KEY or its _FILE > $CREDENTIALS_DIRECTORY > the credentials file > none.
+    // A later source is not read when an earlier one gives a key, so a problem with it never
+    // stands in the way.
+    const found = await resolveCredentials({
+      env: deps.env ?? process.env,
+      // A blank --api-key counts as unset here, as a blank variable does.
+      flags: global.apiKey === undefined || global.apiKey.trim() === "" ? {} : { "api-key": { value: global.apiKey, flag: "--api-key" } },
+      store: deps.credentials?.(),
+      onSecret: (value) => deps.addSecret?.(value),
+      helper: { stderr: "inherit" },
+    });
+    if (found !== undefined) {
+      options.apiKey = found.values["api-key"];
+      deps.keyPlace = found.places["api-key"];
     }
     options.onRetry = (event) => logOf(deps).warn("http", retryMessage(event));
     // An answer delivered changed (invalid text replaced with U+FFFD) is never silent.

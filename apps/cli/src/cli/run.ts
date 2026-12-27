@@ -6,7 +6,7 @@ import { CommanderError, type Command } from "commander";
 import { buildProgram, defaultDeps } from "./program.js";
 import { logOf, type CliDeps } from "./io.js";
 import { DEFAULT_LOG_FORMAT, LOG_PROGRAM, createLogger, logFormatFromArgv, type LogFormat, type Logger } from "./log.js";
-import { OutputError, type GlobalOptions } from "./shared.js";
+import { OutputError } from "./shared.js";
 import { sanitizeServerText } from "@maschinenlesbar.org/jobsuche-client/internal/engine";
 import {
   JobsucheApiError,
@@ -354,22 +354,17 @@ export function withRedactedOutput(deps: CliDeps, argv: readonly string[]): CliD
   };
 }
 
-/**
- * Where the key this run sent came from, as the 401/403 hint names it, or undefined
- * when none was sent. The precedence is `toEngineOptions`'s and `action()`'s: a
- * non-blank `--api-key`, then a non-blank `JOBSUCHE_API_KEY`, then the credentials file
- * (`deps.storedKeyPath`, set only when its key was used).
- */
-function keySource(program: Command, deps: CliDeps): string | undefined {
-  if (deps.storedKeyPath !== undefined) {
+/** Where the key this run sent came from, as the 401/403 hint names it, or undefined when none was sent. */
+function keySource(deps: CliDeps): string | undefined {
+  const place = deps.keyPlace;
+  if (place === undefined) return undefined;
+  if (place.kind === "file" || place.kind === "helper") {
     return (
-      `the API key stored in ${deps.storedKeyPath}: \`jobsuche obtain-key | jobsuche config set api-key\` ` +
+      `the API key stored in ${place.where}: \`jobsuche obtain-key --save\` ` +
       `stores the current one (--api-key and ${API_KEY_ENV_VAR} take precedence over the file)`
     );
   }
-  if ((program.opts() as GlobalOptions).apiKey?.trim()) return "the key from --api-key";
-  if ((deps.env ?? process.env)[API_KEY_ENV_VAR]?.trim()) return `the key from the ${API_KEY_ENV_VAR} environment variable`;
-  return undefined;
+  return `the key from ${place.kind === "env" ? `the ${place.where} environment variable` : place.where}`;
 }
 
 /**
@@ -454,7 +449,7 @@ export async function run(argv: string[], deps: CliDeps = defaultDeps): Promise<
         const reason = err.detail ? `: ${err.detail}` : "";
         // Name where the key that was sent came from, so the user checks that one and not
         // one of three candidates; without a key, every way to supply one.
-        const source = keySource(program, deps);
+        const source = keySource(deps);
         log.error(
           "api",
           `request rejected (HTTP ${err.status})${reason}. If this is an auth problem, check ` +

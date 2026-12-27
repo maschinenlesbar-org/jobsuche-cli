@@ -179,45 +179,40 @@ run them up front.
 
 The API requires a static, publicly-documented `X-API-Key` (`jobboerse-jobsuche`)
 on every request. The key is **not bundled** — pass it via `apiKey` (library),
-`--api-key` (CLI), the `JOBSUCHE_API_KEY` env var, or the CLI's credentials file.
-Precedence is **`--api-key` > env var > the credentials file > none**; a
-blank/whitespace key is treated as absent (header
+`--api-key` (CLI) or one of the sources below; a blank/whitespace key is treated as absent (header
 omitted), and the API then answers `401`/`403`. The `JobsucheClient` constructor
 owns the key's normalisation: it trims the key (a key read from a file keeps its
 trailing newline), checks the trimmed key with `headerValueProblem` and sends it,
 so `apiKey`, `--api-key` and `JOBSUCHE_API_KEY` give the same `X-API-Key` header or
-the same `JobsucheValidationError` (CLI exit `2`). The CLI only resolves the
-precedence.
+the same `JobsucheValidationError` (CLI exit `2`; a key from a file that cannot be used exits `1`).
 
-The credentials file is written by the CLI only; its store lives with the client as an internal
-module, so the MCP server can read it too: `packages/client/src/credentials.ts` (`CredentialStore`,
-the same mechanism as openka-cli's `ka config`, not part of the library's public surface;
-`apps/cli/src/cli/credentials.ts` re-exports it) and `jobsuche config`
-(`apps/cli/src/cli/commands/config.ts`). The file is `$XDG_CONFIG_HOME/jobsuche/credentials`, else
-`~/.config/jobsuche/credentials`: JSON, mode 0600 in a 0700 directory, replaced atomically;
-a link, another user's file or one others can read is refused with a `JobsucheError`
-naming the fix (exit `1`), and `set`/`unset` refuse a `jobsuche/` directory that is a
-link, whose target the chmod to 0700 would change. It reaches the CLI through `CliDeps.credentials`, which only
-`defaultDeps` sets, so a test that does not ask for one never reads the user's file;
-`action()` (`apps/cli/src/cli/shared.ts`) reads it only when neither the flag nor the env var gave
-a key, so `obtain-key` never reads it and a problem with it never blocks a key given
-another way. It reads through `CredentialStore.usable` (trimmed; a hand-edited value
-`config set` would refuse — `credentialProblem`: blank, whitespace or control characters
-inside, or what the library's header rule refuses — is an error naming the file, exit
-`1`), and `config get`/`config list` read through the same check (`config list` also
-refuses a name that is not a credential name, `usableNames`). When the key comes from
-the file, `action()` records the file's path in `CliDeps.storedKeyPath`, so the 401/403
-ERROR names the source of the key that was sent — the file by its path, `JOBSUCHE_API_KEY`
-or `--api-key` — and the empty-403 hint knows a key was sent. `config set` and `config
-unset` change the file by one writer at a time (`credentials.lock` beside it, created
-exclusively, waited for up to 2 s, taken over after 30 s). `config set` reads
-through `CliIO.readSecret` (`readSecretFrom`: raw mode without echo on a terminal, the
-whole input from a pipe, at most 64 KiB either way, `MAX_SECRET_BYTES`), never from
-argv — on a terminal it drops escape sequences (arrow keys, bracketed-paste markers),
-keeps every other character (so a tab is refused, as from a pipe) and refuses a paste
-with more after its first line break — and checks the
-value with `credentialProblem` (`credentialValueProblem` and the client's
-`headerValueProblem`).
+Finding the key is the apps' job, with one function of the client, `resolveCredentials`
+([`credentials.ts`](packages/client/src/credentials.ts), internal, not part of the library's public
+surface), so that the CLI and the MCP server agree. Precedence: *command line > environment variable or its `_FILE` > `$CREDENTIALS_DIRECTORY` > credentials file > none*. The later sources are not
+even read once one gives a key, and a key that cannot be used is an error naming its source, never a
+reason to try the next. What differs per API (the name, the variable, the rule for a value) is
+[`credentials-spec.ts`](packages/client/src/credentials-spec.ts); the rest is the workspace's shared
+kit, the same file in every CLI that needs a credential.
+
+- **The credentials file** (`jobsuche config`): JSON of name → value or `{ "helper": "<command>" }`,
+  0600 in a 0700 directory, replaced atomically under a lock. It reaches the CLI through
+  `CliDeps.credentials`, which only `defaultDeps` sets, and the server only when it runs from its
+  bin: a test never reads a user's file.
+- **A `_FILE` or systemd credential** is a regular file of at most 4 KiB, in UTF-8, one trailing line
+  break dropped. Its owner and mode are not checked: an orchestrator mounts it as root's, 0444, or
+  through a link.
+- **A helper** runs through `/bin/sh -c` without stdin, 60 s at most; the first line counts. Only one
+  the user stored is ever run; nothing here asks a keychain by itself. Its stderr goes to the terminal in
+  the CLI, nowhere in the server, whose stderr is the log.
+- **Secrets**: a value is handed to `CliDeps.addSecret` before it is checked, and replaced in every
+  record from then on.
+- **`config set`** reads through `CliIO.readSecret` (`readSecretFrom` in the CLI's `credentials.ts`:
+  raw mode without echo on a terminal, the whole input from a pipe, at most 64 KiB either way), never
+  from argv. On a terminal it drops escape sequences (arrow keys, bracketed-paste markers), keeps
+  every other character (so a tab is refused, as from a pipe) and refuses a paste with more after its
+  first line break. `obtain-key --save` stores through the same function.
+- **The 401/403 hint**: `action()` records where the key came from in `CliDeps.keyPlace`, so the ERROR
+  names the source of the key that was sent, and the empty-403 hint knows whether one was sent.
 
 Prefer the `JOBSUCHE_API_KEY` env var over `--api-key`: a value passed on the
 command line is visible to other local users through the process table (`ps`) and
@@ -252,7 +247,7 @@ short value, a lower-case word or an option name (`OrgKey-55` → `Org…`, a UR
 the URL without userinfo), so a key pasted where a command belongs is never
 echoed; an `--api-key` value there is `***`. The value of `--log-format`, a format
 name, is shown as typed (the record escapes it). An invalid `JOBSUCHE_API_KEY` is
-reported as `Invalid JOBSUCHE_API_KEY: <reason>`, without the value.
+reported by the variable's name and the reason, without the value.
 `apps/cli/test/conformance-p1-cli-redaction.test.ts` is the shared check (ten passwords,
 seven URL shapes, every echo path, plus the key by flag, by environment and typed
 without its flag).
@@ -327,8 +322,8 @@ tsconfig.docs.json   # TypeDoc only: the package entry, with the client read fro
   the CLI needs beyond that; `"./test/*"` reaches the client's test helpers and fixtures from
   the CLI's tests (not bundled). Only `"."` is part of the library.
 - **Dependencies point one way:** the app depends on the client, the client on nothing
-  in the workspace. `obtainKey()` (fetching the published key document) and the credentials
-  file's store are client code, which both apps use; the `obtain-key` and `config` commands are
+  in the workspace. `obtainKey()` (fetching the published key document), the credentials
+  file's store and the lookup of the key are client code, which both apps use; the `obtain-key` and `config` commands are
   the CLI's.
 - **The version lives in `apps/cli/package.json`** (and, the same, in `apps/mcp/package.json`).
   The root has none; a plain `npm version` at the root is refused. Release with
@@ -350,13 +345,14 @@ packages/client/src/
     errors.ts    # JobsucheError / JobsucheApiError / JobsucheNetworkError / JobsucheParseError / JobsucheValidationError
     client.ts    # JobsucheClient — search + details over the engine (injects X-API-Key)
     obtain-key.ts # obtainKey(): reads the public key from the document it is published in
-    credentials.ts # CredentialStore — the credentials file behind `jobsuche config` (internal)
+    credentials.ts # the credentials file, secret files, helpers, resolveCredentials (internal)
+    credentials-spec.ts # this API's credential: name, variable, flag, rule (internal)
     operations.ts # the skills' use cases: findJobs / watchEmployer / scanMarket / searchJobs
     index.ts     # the client's public surface (the library entry re-exports it)
 apps/cli/src/cli/
     io.ts        # injectable I/O seam (stdout/stderr, secret prompt) + injectable env + credentials file, the logger and the clock
     log.ts       # the stderr log: records with ts, level, topic; --log-format text|jsonl
-    credentials.ts # re-exports the client's CredentialStore
+    credentials.ts # reading a secret without argv (prompt, stdin), storing one
     limits.ts    # the container's cgroup limits (memory -> response cap, pids)
     shared.ts    # option parsers, global-option resolver (incl. --api-key), JSON renderer
     commands/    # search / details, obtain-key, config
@@ -367,7 +363,7 @@ apps/cli/src/cli/
 
 **Design notes**
 
-- The engine accepts `defaultHeaders` that are merged into every request — the seam used to inject the `X-API-Key`. The CLI surfaces it as `--api-key` (or the `JOBSUCHE_API_KEY` env var, read through the injectable `deps.env`).
+- The engine accepts `defaultHeaders` that are merged into every request — the seam used to inject the `X-API-Key`. The CLI surfaces it as `--api-key` (or another source of the key, found by `action()`).
 - On a cross-origin redirect the engine strips credential headers (`X-API-Key`/`Authorization`/`Cookie`) so the key never leaks to another host.
 - The HTTP layer is a single `Transport` function; the default uses `node:http`/`node:https` and tests inject a mock.
 - The CLI is built around injectable `CliDeps`, so the whole program can be driven in-process by tests.
@@ -465,8 +461,7 @@ shared check.
 
 **Default headers.** The engine merges `defaultHeaders` into every request —
 the seam that injects `X-API-Key`. Because no default key is bundled, the CLI
-omits the header entirely when neither `--api-key` nor `JOBSUCHE_API_KEY` is
-set.
+omits the header entirely when no source gives one.
 
 **Credentials per hop.** The engine attaches the credentials itself, per hop:
 the credential headers (`X-API-Key`, `Authorization`, `Cookie`) and the base
@@ -768,7 +763,10 @@ copied as is and differs only in its adapter block at the top:
   (this CLI's stdout redaction matches argv's userinfo exactly and has no pattern pass);
 - `p30-output-links` — all skipped, `HAS_OUTPUT_OPTION = false` (no `-o`; the adapter has
   stand-ins for the shapes the body uses);
-- `p31-release-pipeline` — the release workflow and `tools/sbom/`, read as text.
+- `p31-release-pipeline` — the release workflow and `tools/sbom/`, read as text;
+- `p33-credentials-file` — the credentials file and the other sources of the key: which one a run
+  sends, `config` never takes or repeats a value from argv, a refused file, no secret in a record or
+  in `--help`, helpers (fake ones only).
 
 The API key is scrubbed by the same code as the base URL's credentials; the client's
 `client.test.ts` checks it for the escaped echo, the quoted envelope, `woNote` and the Location.
@@ -818,12 +816,12 @@ under `apps/` together, one version, one tag. Its npm README is the root `MCP.md
 
 **The API key.** The kit's credentials hook (`apps/mcp/src/mcp/credentials.ts`) asks `api.ts`'s
 `findCredentials` once, at the first tool call that needs the client, and builds the client with
-what it returns. `findCredentials` takes `JOBSUCHE_API_KEY` from the server's environment, else
-(only when the server runs from its bin, never in a test) the credentials file through the client's
-`CredentialStore.usable`, else the published key through the client's `obtainKey` (as `jobsuche
-obtain-key`), over the server's limited transport and inside the call's deadline. A JOBSUCHE_API_KEY
-no header can carry, or a file `jobsuche config` would refuse, is the call's error naming the fix,
-never skipped. A lookup that fails is tried again at the next call; its error keeps the reason and, in place of the client's advice for the CLI ("by hand"), says how to give the server a key (`OBTAIN_HINT`). Not at start: the handshake, the
+what it returns. `findCredentials` takes the key as the CLI does, through the client's
+`resolveCredentials` (`JOBSUCHE_API_KEY` or its `_FILE`, a systemd credential, and, only when the
+server runs from its bin, never in a test, the credentials file), else the published key through the client's `obtainKey` (as `jobsuche
+obtain-key`), over the server's limited transport and inside the call's deadline. A key that
+cannot be used, or a file `jobsuche config` would refuse, is the call's error naming its source and
+the fix, never skipped. A lookup that fails is tried again at the next call; its error keeps the reason and, in place of the client's advice for the CLI ("by hand"), says how to give the server a key (`OBTAIN_HINT`). Not at start: the handshake, the
 tool list, the image's smoke test and the tests that start the bin need neither the network nor a
 credentials file. One INFO record of `jobsuche-mcp.config` names the source, never the key; every
 form of the key is a secret from then on, replaced with `***` in every record the server logs

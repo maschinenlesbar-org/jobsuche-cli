@@ -16,7 +16,7 @@ import { registerJobCommands } from "./commands/jobs.js";
 import { registerObtainKeyCommands } from "./commands/obtain-key.js";
 import { registerConfigCommands } from "./commands/config.js";
 import { DEFAULT_LOG_FORMAT, logFormatProblem } from "./log.js";
-import { CredentialStore } from "./credentials.js";
+import { CredentialStore, readSecretFrom } from "./credentials.js";
 import { nodeHttpTransport } from "@maschinenlesbar.org/jobsuche-client/internal/http";
 
 /**
@@ -39,7 +39,7 @@ export const VERSION = readVersion();
 
 /** Default dependencies: real client + real stdout/stderr/filesystem. */
 export const defaultDeps: CliDeps = {
-  io: defaultIO,
+  io: { ...defaultIO, readSecret: (prompt) => readSecretFrom(process.stdin, process.stderr, prompt) },
   createClient: (options) => new JobsucheClient(options),
   transport: nodeHttpTransport,
   credentials: () => CredentialStore.fromEnv(process.env),
@@ -97,11 +97,8 @@ export function buildProgram(deps: CliDeps = defaultDeps): Command {
     .option("--compact", "print JSON on a single line instead of pretty-printed")
     .showHelpAfterError();
 
-  // The API key may also come from the JOBSUCHE_API_KEY environment variable or the
-  // credentials file. Both fallbacks are resolved at action time — the env var in
-  // toEngineOptions() (reading deps.env), the file in action() (reading
-  // deps.credentials) — so precedence is --api-key > JOBSUCHE_API_KEY > the
-  // credentials file > none, and both paths stay injectable/testable.
+  // Without --api-key the key is looked for at action time (`action()` in shared.ts), so help,
+  // `config` and `obtain-key` work whatever the other sources hold.
 
   registerObtainKeyCommands(program, deps);
   registerConfigCommands(program, deps);

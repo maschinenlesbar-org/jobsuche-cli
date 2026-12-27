@@ -9,11 +9,10 @@
 // credentials file `jobsuche config set api-key` writes, else obtains the published key with the
 // client's obtainKey, as `jobsuche obtain-key` does. Never from argv.
 
-import { CredentialStore, API_KEY_CREDENTIAL } from "@maschinenlesbar.org/jobsuche-client/internal/credentials";
+import { CredentialStore, resolveCredentials } from "@maschinenlesbar.org/jobsuche-client/internal/credentials";
 import { DEFAULT_BASE_URL } from "@maschinenlesbar.org/jobsuche-client";
 import { API_KEY_ENV_VAR, obtainKey } from "@maschinenlesbar.org/jobsuche-client/internal/obtain-key";
-import { JobsucheError, JobsucheValidationError } from "@maschinenlesbar.org/jobsuche-client/internal/errors";
-import { headerValueProblem } from "@maschinenlesbar.org/jobsuche-client/internal/validate";
+import { JobsucheError } from "@maschinenlesbar.org/jobsuche-client/internal/errors";
 import type { CredentialContext, FoundCredentials } from "./credentials.js";
 
 export {
@@ -48,28 +47,24 @@ const OBTAIN_HINT =
   "(`jobsuche obtain-key` prints it; it is published at github.com/bundesAPI/jobsuche-api) or store it with `jobsuche config set api-key`. Otherwise the next call tries the lookup again.";
 
 /**
- * The API key, in this order: JOBSUCHE_API_KEY from the server's environment (what an MCP
- * client's config sets), the credentials file (`jobsuche config set api-key`; only when the
- * server runs from its bin), or the public key obtained from the document that publishes it.
- * A JOBSUCHE_API_KEY no header can carry, and a credentials file `jobsuche config` would refuse
- * (others can read it, a hand-edited value), are errors naming the fix: never silently skipped.
- * Every form of the key is a secret of the server from here on.
+ * The API key: JOBSUCHE_API_KEY from the server's environment (what an MCP client's config sets) or
+ * the file JOBSUCHE_API_KEY_FILE names, else $CREDENTIALS_DIRECTORY (systemd), else the credentials file
+ * (`jobsuche config set api-key`; only when the server runs from its bin), else the public key,
+ * obtained from where it is published. A key that cannot be used is an error naming its source and
+ * the fix: never silently skipped. A key that can't be obtained says how to give one. Every form of
+ * the key is a secret of the server from here on.
  */
 export async function findCredentials(context: CredentialContext): Promise<FoundCredentials> {
-  const fromEnv = context.env[API_KEY_ENV_VAR];
-  if (fromEnv !== undefined && fromEnv.trim() !== "") {
-    const key = fromEnv.trim();
-    const problem = headerValueProblem(key);
-    if (problem !== undefined) throw new JobsucheValidationError(`Invalid ${API_KEY_ENV_VAR} in the server's environment: ${problem}`);
-    return { clientOptions: { apiKey: key }, secrets: [fromEnv, key], source: `the API key from the ${API_KEY_ENV_VAR} environment variable` };
-  }
-  if (context.credentialsFile) {
-    const store = CredentialStore.fromEnv(context.env);
-    const raw = store.get(API_KEY_CREDENTIAL);
-    const stored = store.usable(API_KEY_CREDENTIAL);
-    if (stored !== undefined) {
-      return { clientOptions: { apiKey: stored }, secrets: [raw ?? stored, stored], source: `the API key stored in ${store.path} (jobsuche config)` };
-    }
+  const secrets: string[] = [];
+  const given = await resolveCredentials({
+    env: context.env,
+    store: context.credentialsFile ? CredentialStore.fromEnv(context.env) : undefined,
+    onSecret: (value) => secrets.push(value),
+    // The server's stderr is its log, and nobody could answer a prompt there.
+    helper: { stderr: "ignore" },
+  });
+  if (given !== undefined) {
+    return { clientOptions: { apiKey: given.values["api-key"] }, secrets, source: `the API key from ${given.places["api-key"]!.where}` };
   }
   let obtained;
   try {

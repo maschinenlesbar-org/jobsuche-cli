@@ -76,7 +76,7 @@ employer's openings and what is new there, scan the market for a role in a regio
 places, pay cadence, freshness), page through listings and get one in full, on stdio or Streamable
 HTTP. The tools handle the skills' traps: a place the API didn't recognise, temp-agency listings
 included by default, an employer name that must match exactly. The server finds the public key by
-itself: `JOBSUCHE_API_KEY`, else the key stored with `jobsuche config set api-key`, else the
+itself: `JOBSUCHE_API_KEY` (or `JOBSUCHE_API_KEY_FILE`), else a systemd credential, else the key stored with `jobsuche config set api-key`, else the
 published one, obtained at the first call (never bundled). Setup for Claude Code, Claude Desktop
 and VS Code: [MCP.md](https://github.com/maschinenlesbar-org/jobsuche-cli/blob/main/MCP.md).
 
@@ -91,36 +91,53 @@ the server as a service for others may need the BA's permission.
 ## Authentication
 
 The Jobsuche API requires a static `X-API-Key`. **No key is bundled with this
-package** — you supply it once via the `JOBSUCHE_API_KEY` environment variable
-or per-call via `--api-key`. With no key the header is omitted and the API
-answers `401`/`403` (exit code `3`).
+package**; with none the header is omitted and the API answers `401`/`403` (exit code `3`).
+You do not have to find the key yourself: see **[Obtain key](#obtain-key)**.
 
-**Or store it once**, in a credentials file of its own (the same mechanism as
-[openka-cli](https://github.com/maschinenlesbar-org/openka-cli)'s `ka config`):
+The CLI looks for a key in this order, and the first source that has one wins:
+*command line > environment variable or its `_FILE` > `$CREDENTIALS_DIRECTORY` > credentials file > none*.
+
+- **On the command line**: `--api-key <key>` (visible in `ps` and kept in the shell history).
+- **In the environment**: `JOBSUCHE_API_KEY`, or `JOBSUCHE_API_KEY_FILE` naming a file that holds the key
+  (Docker's and Kubernetes' secrets). Setting both is a usage error (exit `2`); a blank variable
+  counts as unset.
+- **From systemd**: a file named `api-key` in `$CREDENTIALS_DIRECTORY`
+  (`LoadCredential=api-key:<path>`).
+- **Stored once**, in a credentials file of its own:
 
 ```bash
-jobsuche config set api-key                             # typed at a prompt, without echo
-jobsuche obtain-key | jobsuche config set api-key       # or the published key, piped in
-jobsuche config get api-key                             # masked: **** (abcd…wxyz from 20 characters; --reveal prints it whole)
-jobsuche config list                                    # what is stored, and where
+jobsuche obtain-key --save                       # the published key, stored without being shown
+jobsuche config set api-key                      # or your own: typed at a prompt, without echo, or piped in
+jobsuche config get api-key                      # masked: **** (abcd…wxyz from 20 characters; --reveal prints it whole)
+jobsuche config list                             # what is stored, and where
 jobsuche config unset api-key
 ```
 
-The value is never taken from the command line, so it reaches neither shell history
+`config set` never takes the value from the command line, so it reaches neither shell history
 nor `ps`. The file is `$XDG_CONFIG_HOME/jobsuche/credentials` (else
 `~/.config/jobsuche/credentials`): mode 0600 in a directory of mode 0700, replaced
-atomically by one writer at a time (`credentials.lock` beside it), and not read at all while anyone else could read it. A link is refused, as the file and as the `jobsuche`
-directory alike (its mode would be changed). It is consulted only
-when neither `--api-key` nor `JOBSUCHE_API_KEY` gives a key. A value edited into the
-file by hand that `config set` would refuse (blank, whitespace inside, a line break, an
-escape sequence, a character no header can carry) is refused when it is read — by the
-data commands, `config get` and `config list` alike — naming the file (exit `1`).
+atomically by one writer at a time (`credentials.lock` beside it). A link (as the file and as the
+`jobsuche` directory alike), another user's file or one others can read is refused, naming the fix.
+A value edited into the file by hand that `config set` would refuse (blank, whitespace inside, a
+line break, an escape sequence, a character no header can carry) is refused when it is read, by the
+data commands, `config get` and `config list` alike, naming the file (exit `1`).
 
-Precedence is `--api-key` > `JOBSUCHE_API_KEY` env var > the credentials file > none. A blank/whitespace key
+The file holds the key in plain text. To keep a key of your own in a password manager instead, store a
+command that prints it:
+
+```bash
+jobsuche config set api-key --helper 'pass show example'
+```
+
+The command runs through `/bin/sh` each time the key is needed: the first line it prints is the key,
+it has 60 seconds, and its own prompt can show on the terminal. `config get` and `config list` show
+the command, not the key (`config get --reveal` runs it). Not on Windows. Nothing here asks a
+password manager or keychain by itself.
+
+A blank/whitespace key
 is ignored (no header sent), and surrounding whitespace such as a trailing newline
 is trimmed, the same from the flag, the env var and the library. A key with an
-inner control character is a usage error (exit `2`). You do not have to go and find the key yourself —
-see **[Obtain key](#obtain-key)**.
+inner control character is a usage error (exit `2`).
 
 ## Obtain key
 
@@ -140,13 +157,17 @@ jobsuche obtain-key          # -> jobboerse-jobsuche  (provenance note on stderr
 # this shell only
 eval "$(jobsuche obtain-key --export)"
 
-# or keep it for later — appends one `export …` line to your shell profile
+# or stored in the credentials file: every later run finds it
+jobsuche obtain-key --save
+
+# or in the shell profile — appends one `export …` line to your shell profile
 jobsuche obtain-key --export >> ~/.zshrc     # ~/.bashrc on bash
 ```
 
 `--export` prints a single shell-quoted `export JOBSUCHE_API_KEY='…'` line on
 stdout (the "obtained from …" note goes to stderr, so it never lands in your
-profile). The plain form composes too:
+profile). `--save` stores the key as `jobsuche config set api-key` would, replacing a stored one, and
+prints only where it went; the two cannot be combined. The plain form composes too:
 
 ```bash
 export JOBSUCHE_API_KEY="$(jobsuche obtain-key)"
@@ -330,8 +351,8 @@ same thing.
   sends the same response for a wrong key, for a network it refuses, and now and
   then for a valid key. If the key matches what `obtain-key` returns, retry once,
   then try from another network. The ERROR names where the rejected key came from
-  (`--api-key`, `JOBSUCHE_API_KEY`, or the credentials file by its path, with
-  `jobsuche obtain-key | jobsuche config set api-key` to store the current one); when
+  (`--api-key`, `JOBSUCHE_API_KEY`, or a file by its path; for the credentials file with
+  `jobsuche obtain-key --save` to store the current one); when
   no key was sent at all, the hint says so.
 - **Exit `3` / "… use an https base URL"** — `--base-url` starts with `http://`;
   the gateway redirects to `https://`, and the key is not sent across that change
@@ -358,7 +379,7 @@ These apply to every command and may be given before *or* after it:
 | `-h, --help` | Show help for the program or a command |
 | `--compact` | Print JSON on a single line instead of pretty-printed |
 | `--log-format <format>` | How errors, warnings and notes are written to stderr: `text` (default; log4j style, `2026-10-09T14:03:12.481Z WARN  [jobsuche.http] …`) or `jsonl` (one JSON object per line: `ts`, `level`, `topic`, `msg`). stdout is not affected |
-| `--api-key <key>` | Override or supply the `X-API-Key` (env `JOBSUCHE_API_KEY`, else the key stored with `jobsuche config set api-key`). A key with control characters or characters above U+00FF is a usage error (exit `2`) that never repeats the key, from the flag or the env var |
+| `--api-key <key>` | Override or supply the `X-API-Key` (else `JOBSUCHE_API_KEY` or the file `JOBSUCHE_API_KEY_FILE` names, else the key stored with `jobsuche config set api-key`). A key with control characters or characters above U+00FF is a usage error (exit `2`) that never repeats the key, from the flag or the env var |
 | `--base-url <url>` | API base URL (default `https://rest.arbeitsagentur.de`; http(s), a path prefix is fine, no `?query` or `#fragment`, no backslash, no surrounding or inner whitespace, the scheme followed by exactly `//` and the host (`http:host` and `http:///host` are usage errors); requests go to the URL as a URL parser reads it (host lower-cased, a default port dropped); a `%` in a `user:password@` part must be an escape, `%25` for a literal one). A `user:password@` part is sent but shown as `***@` in everything the CLI prints, usage errors included. Plain `http:` to a host other than loopback (`localhost`, `127.0.0.0/8`, `::1`) logs one `WARN` record of `jobsuche.http` (`… sent unencrypted to <host> (http:, not https:)`) on stderr per run, naming the API key and the base URL's credentials when they travel (never their value); stdout and the exit code are unchanged |
 | `--timeout <ms>` | Time limit per request, reading the whole response included (default `30000`; at most `2147483647`) |
 | `--user-agent <ua>` | `User-Agent` header value (not blank; no control characters or characters above U+00FF, which a header cannot carry) |

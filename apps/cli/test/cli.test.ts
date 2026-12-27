@@ -410,7 +410,7 @@ test("an unsendable JOBSUCHE_API_KEY is a usage error, as from --api-key", async
   const cli = makeCli(() => jsonResponse({ maxErgebnisse: 0, ergebnisliste: [] }), { JOBSUCHE_API_KEY: "a\nb" });
   assert.equal(await run(["search", "--was", "x"], cli.deps), 2);
   assert.equal(cli.mt.calls.length, 0);
-  assert.match(untimed(cli.err.join("\n")), /^ERROR \[jobsuche\.cli\] Invalid JOBSUCHE_API_KEY: Value contains control characters\./);
+  assert.match(untimed(cli.err.join("\n")), /^ERROR \[jobsuche\.cli\] The api-key in the environment variable JOBSUCHE_API_KEY cannot be used: /);
 });
 
 // A 100 000-deep body parsed fine but overflowed JSON.stringify:
