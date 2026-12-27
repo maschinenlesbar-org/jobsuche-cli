@@ -31,7 +31,7 @@ This skill also filters JSON with `jq`. **Validate it too** — run `command -v 
 
 **API key — obtain it once, then reuse it.** The API needs a static `X-API-Key`. **None is
 bundled**, and it is **not a secret**: one public value, the same for everyone. Finding it is
-not the user's job either. If `JOBSUCHE_API_KEY` is already set in the environment, or a key
+not the user's job either. If `JOBSUCHE_API_KEY` or `JOBSUCHE_API_KEY_FILE` is already set in the environment, or a key
 is stored (`jobsuche config get api-key` exits 0), use that and skip `obtain-key`; the CLI
 reads a stored key by itself. Otherwise obtain it with the CLI's own command:
 
