@@ -1,0 +1,20 @@
+{
+  "repo": "jobsuche-cli",
+  "bin": "jobsuche",
+  "example": "jobsuche search --was Informatiker --wo Berlin --size 10",
+  "access": {
+    "type": "key",
+    "env": "JOBSUCHE_API_KEY"
+  },
+  "documents": "arbeitsagentur.de",
+  "de": {
+    "title": "Stellenangebote",
+    "by": "Bundesagentur für Arbeit",
+    "text": "`jobsuche` sucht Stellenangebote der Bundesagentur für Arbeit nach Stichwort, Ort, Umkreis oder Arbeitgeber und zeigt das vollständige Angebot."
+  },
+  "en": {
+    "title": "Job offers",
+    "by": "Federal Employment Agency",
+    "text": "`jobsuche` searches the job offers of the Federal Employment Agency by keyword, place, distance or employer and shows the full offer."
+  }
+}
